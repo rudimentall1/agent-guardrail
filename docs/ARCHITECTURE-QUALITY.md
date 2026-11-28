@@ -45,3 +45,11 @@ Indexes are cached outside the repository. No source changes are made by the too
 - Only Python code is scanned. MCP protocol behavior and external runtime integrations require separate tests.
 
 This is not a security audit. It does not check authorization correctness, cryptography, dependency CVEs, secrets, or runtime behavior. It does not replace the repository's existing tests, threat-model review, dependency review, or live evidence requirements.
+
+## Initial scan baseline — 2026-11-28
+
+The first completed scan is [Architecture Audit run #46113425057](https://github.com/rudimentall1/agent-guardrail/actions/runs/46113425057) against source head `fdb74c285d915853cdd78cd807b11db1cc36ac16`. The analyzer returned exit code `1` with **6 diagnostics** (6 field-leak). This is a review baseline, not a list of confirmed defects.
+
+The findings concern the `Policy` model fields: `aggregate_caps`, `argument_patterns`, `blocked_tools`, `confirmation_required_tools`, `domain_rules`, and `numeric_caps`. These may be deliberate read-only policy data; inspect callers and mutation paths before deciding whether they represent leaks. No module cycles or directory/file size findings were reported.
+
+The JSON report and indexer stderr are available in [artifact 15250203494](https://github.com/rudimentall1/agent-guardrail/actions/runs/46113425057/artifacts/15250203494), retained for 14 days. No application source was changed and no diagnostic was suppressed. Keep this as a dated snapshot rather than a claim about later commits.

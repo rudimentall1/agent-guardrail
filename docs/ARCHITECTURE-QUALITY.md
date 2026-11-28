@@ -53,3 +53,9 @@ The first completed scan is [Architecture Audit run #46113425057](https://github
 The findings concern the `Policy` model fields: `aggregate_caps`, `argument_patterns`, `blocked_tools`, `confirmation_required_tools`, `domain_rules`, and `numeric_caps`. These may be deliberate read-only policy data; inspect callers and mutation paths before deciding whether they represent leaks. No module cycles or directory/file size findings were reported.
 
 The JSON report and indexer stderr are available in [artifact 15250203494](https://github.com/rudimentall1/agent-guardrail/actions/runs/46113425057/artifacts/15250203494), retained for 14 days. No application source was changed and no diagnostic was suppressed. Keep this as a dated snapshot rather than a claim about later commits.
+
+## Verification after CI runner update — 2026-11-28
+
+The repository's existing Python test matrix initially failed on `ubuntu-latest` because GitHub's current Ubuntu 26.04 runner does not publish Python 3.9 in the setup-python manifest. The matrix was preserved and the jobs were pinned to Ubuntu 24.04. The corrected [CI run #46113735338](https://github.com/rudimentall1/agent-guardrail/actions/runs/46113735338) passed Python 3.9, 3.10, 3.11, 3.12, and package-build jobs.
+
+The corrected [Architecture Audit run #46113735357](https://github.com/rudimentall1/agent-guardrail/actions/runs/46113735357) also completed successfully as a workflow job. The analyzer returned exit code `1` with the same **6 `field-leak` diagnostics** documented above. Its report artifact is [15250951545](https://github.com/rudimentall1/agent-guardrail/actions/runs/46113735357/artifacts/15250951545). The workflow's successful job status must not be interpreted as a zero-findings architecture result.

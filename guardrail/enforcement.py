@@ -23,12 +23,21 @@ to the exact action (hash of agent/tool/arguments) and the active policy
 fingerprint, issued *before* the executor runs, plus an execution record
 signed *after* it with the real outcome, both bound by a single-use
 nonce. A BLOCKed call still gets its auth token (``dec=BLOCK``) as signed
-denial evidence, attached to the raised ``BlockedActionError``. A WARN
-that runs additionally requires an approval token signed by an
-*approver-purpose key* (the engine never holds that private key), so the
-resulting chain proves human sign-off. See ``guardrail/proof/proof.py``
-and ``guardrail/proof/issuer.py``. With no ``proof_issuer``, behavior is
-byte-for-byte the previous version's.
+denial evidence, attached to the raised ``BlockedActionError``.
+
+WARN under proofs - the one behavior change, and it only affects callers
+who opted in by passing ``proof_issuer``: a WARN that is going to run
+must end up with either a human approval token (signed by an
+approver-purpose key, collected via the issuer's approval collector
+after ``on_warn`` said yes) or the operator's explicit
+``allow_unapproved_warn`` acknowledgment (``wua``). Without
+``proof_issuer``, WARN-without-``on_warn`` proceeds exactly as it always
+has. With ``proof_issuer``, a WARN that would run with neither
+approval evidence nor the acknowledgment raises ``ProofTokenError``
+instead of executing - fail closed, because the alternative is a chain
+that verifies while silently claiming nothing about who let a flagged
+action through. See ``guardrail/proof/issuer.py`` and
+``guardrail/proof/proof.py``.
 """
 from __future__ import annotations
 
@@ -95,16 +104,16 @@ def run_enforced(
 
     Raises ``BlockedActionError`` (never calls ``executor``) when the
     decision is BLOCK, or when it's WARN and ``on_warn`` returns False.
-    Without an ``on_warn`` callback, WARN allows execution to proceed -
-    same documented trade-off as ``decorator.enforce()`` always had; set
-    one for any tool where a human should be in the loop first (see
-    ``confirmation/cli_ui.py`` and ``confirmation/web_ui.py``). NOTE with
-    ``proof_issuer`` active: a WARN that runs *without* an approval token
-    produces a chain ``verify_chain`` will reject ("WARN executed without
-    human approval") unless the operator explicitly allowed unapproved
-    WARNs - the proof layer makes that pre-existing gap visible instead
-    of silently accepting it. For WARN-gated tools under proofs, supply
-    ``on_warn`` plus the issuer's approval collector.
+    Without an ``on_warn`` callback and without ``proof_issuer``, WARN
+    allows execution to proceed - same documented trade-off as
+    ``decorator.enforce()`` always has; set one for any tool where a
+    human should be in the loop first (see ``confirmation/cli_ui.py``
+    and ``confirmation/web_ui.py``).
+
+    With ``proof_issuer`` active, an executing WARN additionally raises
+    ``ProofTokenError`` (from the issuer, after ``on_warn`` if present)
+    when no approval token can be collected and the operator did not
+    set ``allow_unapproved_warn`` - see the module docstring.
 
     Always reports the real outcome back to ``engine.record_outcome()`` -
     "success" if ``executor`` returned without raising, "error" if it
@@ -123,12 +132,15 @@ def run_enforced(
     if decision.decision == Decision.BLOCK:
         raise BlockedActionError(decision, proof=proof)
 
-    if decision.decision == Decision.WARN and on_warn is not None:
-        if not on_warn(decision):
+    if decision.decision == Decision.WARN:
+        if on_warn is not None and not on_warn(decision):
             raise BlockedActionError(decision, proof=proof)
-        # The human said yes through on_warn; when the proof layer is
-        # active, additionally collect their *signature* over the same
-        # nonce/action (the approval UI signs with the approver's key).
+        # This WARN is going to run. Under proofs, it must carry either
+        # human sign-off (collected by the issuer's approval collector -
+        # the on_warn callback above was the human's decision; this is
+        # their *signature* over the same nonce/action) or the
+        # operator's explicit wua acknowledgment. Anything else fails
+        # closed rather than producing an unverifiable chain.
         if proof_issuer is not None and _HAS_PROOF and proof is not None:
             proof_issuer.attach_approval(request, decision, proof)
 

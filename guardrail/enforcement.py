@@ -22,7 +22,7 @@ verifiable proof chain - a short-lived authorization token committing
 to the exact action (hash of agent/tool/arguments) and the active policy
 fingerprint, issued *before* the executor runs, plus an execution record
 signed *after* it with the real outcome, both bound by a single-use
-nonce. A BLOCKed call still gets its auth token (dec=BLOCK) as signed
+nonce. A BLOCKed call still gets its auth token (``dec=BLOCK``) as signed
 denial evidence, attached to the raised ``BlockedActionError``. A WARN
 that runs additionally requires an approval token signed by an
 *approver-purpose key* (the engine never holds that private key), so the
@@ -66,9 +66,9 @@ class ProofContext:
     approval_token: Optional[str] = None
     execution_token: Optional[str] = None   # present once the action ran
     outcome: Optional[str] = None           # "success" | "error" | None
-    # For WARN decisions the human sign-off is signed out-of-band by the
-    # approver's private key (the engine never holds it) and embedded in
-    # the execution token's "apt" claim by the ProofIssuer.
+    warn_unapproved: bool = False          # operator explicitly allowed
+    # this WARN to run without human sign-off; the execution record
+    # carries wua:true and the chain verifies with human_approved=False.
 
 
 @dataclass
@@ -101,9 +101,10 @@ def run_enforced(
     ``confirmation/cli_ui.py`` and ``confirmation/web_ui.py``). NOTE with
     ``proof_issuer`` active: a WARN that runs *without* an approval token
     produces a chain ``verify_chain`` will reject ("WARN executed without
-    human approval") - the proof layer makes that pre-existing gap
-    visible instead of silently accepting it. For WARN-gated tools under
-    proofs, supply ``on_warn`` plus the issuer's approval collector.
+    human approval") unless the operator explicitly allowed unapproved
+    WARNs - the proof layer makes that pre-existing gap visible instead
+    of silently accepting it. For WARN-gated tools under proofs, supply
+    ``on_warn`` plus the issuer's approval collector.
 
     Always reports the real outcome back to ``engine.record_outcome()`` -
     "success" if ``executor`` returned without raising, "error" if it

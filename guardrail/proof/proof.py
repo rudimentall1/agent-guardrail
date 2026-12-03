@@ -18,6 +18,9 @@ or retargeted: the same auth token can never justify a different action.
 Claims bound into the tokens:
 
 - ``typ``    - "auth" | "approval" | "execution"
+- ``prf``    - "guardrail-proof/1", this format's identifier (carried in
+               the *claims*, signed - a verifier rejects tokens whose
+               signed format claim doesn't match)
 - ``act``    - "tool:<name>", the requested action (auth/execution)
 - ``ah``     - action hash: SHA-256 over canonical JSON of {agent_id,
                tool_name, arguments} (canonical = recursively sorted
@@ -37,7 +40,6 @@ Claims bound into the tokens:
                allowed this WARN to run without human sign-off; the
                chain verifies with human_approved=False, honestly
 - ``kid`` (header) - which keyring key signed this
-- ``prf`` (header) - "guardrail-proof/1", this format's identifier
 
 Human approvals are signed with a *separate key* (``purpose="approver"``)
 so an approval token signed by the issuer key is rejected by the
@@ -259,13 +261,18 @@ def _verify_token(
     purpose: str,
 ) -> Dict[str, Any]:
     """Decode + signature-verify a token under its header ``kid``,
-    enforcing the approver/issuer purpose separation and expiry."""
+    enforcing the approver/issuer purpose separation, expiry, and the
+    signed proof-format claim.
+
+    Note on ``prf``: the format identifier lives in the *signed claims*,
+    not the (unverified-before-signature-check) header - a tampered
+    format claim fails either the signature check or the claims check
+    below, and there is nothing trustable to read from the header other
+    than the ``kid`` needed to pick the verification key."""
     try:
         header = jwt.get_unverified_header(token)
     except jwt.PyJWTError as exc:
         raise ProofTokenError("malformed token") from exc
-    if header.get("prf") != PROOF_FORMAT:
-        raise ProofTokenError(f"unsupported proof format {header.get('prf')!r}")
     kid = header.get("kid")
     if not kid:
         raise ProofTokenError("token header is missing kid")
@@ -276,12 +283,12 @@ def _verify_token(
         raise ProofTokenError(f"{expected_typ} token expired") from exc
     except jwt.PyJWTError as exc:
         raise ProofTokenError(f"invalid {expected_typ} token signature") from exc
+    if claims.get("prf") != PROOF_FORMAT:
+        raise ProofTokenError(f"unsupported proof format {claims.get('prf')!r}")
     if claims.get("typ") != expected_typ:
         raise ProofTokenError(
             f"token is of type {claims.get('typ')!r}, expected {expected_typ!r}"
         )
-    if claims.get("prf") != PROOF_FORMAT:
-        raise ProofTokenError("token claims carry a different proof format")
     return claims
 
 

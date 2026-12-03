@@ -15,7 +15,7 @@ the real result, and re-stating the same nonce. The verifier checks the
 two hashes agree and the nonce matches, so a chain cannot be replayed
 or retargeted: the same auth token can never justify a different action.
 
-Claims bound into every auth token:
+Claims bound into the tokens:
 
 - ``typ``    - "auth" | "approval" | "execution"
 - ``act``    - "tool:<name>", the requested action (auth/execution)
@@ -29,6 +29,13 @@ Claims bound into every auth token:
 - ``nnc``    - single-use nonce (secrets.token_hex(16)), the thread
                that ties auth, approval and execution together
 - ``req``    - the engine's request_id, joining the on-disk audit row
+- ``out``    - real outcome, "success" | "error" (execution only)
+- ``rh``     - hash of the executor's real result value (execution only)
+- ``ex``     - executor identity, who actually performed the action
+- ``apt``    - embedded human approval token, when one was collected
+- ``wua``    - "warn unapproved, acknowledged": the operator explicitly
+               allowed this WARN to run without human sign-off; the
+               chain verifies with human_approved=False, honestly
 - ``kid`` (header) - which keyring key signed this
 - ``prf`` (header) - "guardrail-proof/1", this format's identifier
 
@@ -165,7 +172,7 @@ def sign_approval_with_private_key(
     forge human sign-off. The approval UI (a human's machine, a signing
     service) holds the approver's key, calls this, and hands the token
     back. The verifier checks the ``kid`` against the keyring with
-    purpose=approver, so this is where the issuer/approver separation is
+    purpose=approver, which is where the issuer/approver separation is
     actually enforced."""
     if not nonce:
         raise ProofTokenError("approval must be bound to an auth token's nonce")
@@ -196,6 +203,7 @@ def execution_token(
     result: Any,
     executor_id: str,
     approval_token_value: Optional[str] = None,
+    warn_unapproved: bool = False,
     ttl_seconds: Optional[int] = DEFAULT_EXECUTION_TTL_SECONDS,
 ) -> str:
     """Phase 2: signed execution record, issued only after the real
@@ -203,11 +211,19 @@ def execution_token(
     real result, and restates the same nonce and action hash as the auth
     token. When the decision was WARN and a human approved it, pass the
     approval token so the verifier can bind human sign-off into the
-    chain."""
+    chain. When the operator explicitly allowed an unapproved WARN, pass
+    ``warn_unapproved=True`` and the record carries ``wua: true`` - the
+    chain verifies with human_approved=False, honestly, instead of
+    failing or silently claiming sign-off that doesn't exist."""
     if outcome not in VALID_OUTCOMES:
         raise ProofTokenError(f"outcome must be one of {sorted(VALID_OUTCOMES)}, got {outcome!r}")
     if not nonce:
         raise ProofTokenError("execution token must be bound to an auth token's nonce")
+    if warn_unapproved and approval_token_value is not None:
+        raise ProofTokenError(
+            "warn_unapproved and an approval token are mutually exclusive - "
+            "a chain cannot both have human sign-off and lack it"
+        )
     claims: Dict[str, Any] = {
         "typ": "execution",
         "prf": PROOF_FORMAT,
@@ -222,6 +238,8 @@ def execution_token(
     }
     if approval_token_value is not None:
         claims["apt"] = approval_token_value
+    if warn_unapproved:
+        claims["wua"] = True
     now = int(time.time())
     claims["iat"] = now
     if ttl_seconds is not None:
@@ -287,8 +305,6 @@ def verify_chain(
     auth: str,
     execution: str,
     keyring: Keyring,
-    *,
-    expect_approval: Optional[bool] = None,
 ) -> VerifiedChain:
     """Verify an auth + execution pair as one unit. Fails when:
 
@@ -297,15 +313,18 @@ def verify_chain(
     - the action hashes disagree (the execution is not the action that
       was authorized)
     - the nonces disagree (the execution is not bound to this auth)
-    - the decision was WARN and the chain carries no valid approval
-      signed by an approver-purpose key (unless ``expect_approval`` is
-      explicitly passed as False by a verifier who knows the policy
-      allowed this WARN to proceed without human sign-off)
+    - the decision was WARN and the chain carries neither a valid
+      approval signed by an approver-purpose key nor the operator's
+      explicit ``wua`` acknowledgment
 
     Returns a ``VerifiedChain`` with everything a third party needs to
     audit what happened: agent, tool, action hash, policy fingerprint,
     decision, nonce, outcome, result hash, executor identity, and -
-    when present - which human approved it.
+    when present - which human approved it. ``human_approved`` is False
+    but the chain still verifies when the operator explicitly allowed
+    the unapproved WARN (``wua``), which is exactly the distinction an
+    auditor needs: no chain anywhere claims human sign-off it can't
+    prove.
     """
     a = _verify_token(auth, keyring, expected_typ="auth", purpose=PURPOSE_ISSUER)
     e = _verify_token(execution, keyring, expected_typ="execution", purpose=PURPOSE_ISSUER)
@@ -329,10 +348,12 @@ def verify_chain(
             raise ProofTokenError("approval action hash does not match the auth token's action hash")
 
     human_approved = approval is not None
+    warn_acknowledged = bool(e.get("wua"))
     decision_value = a.get("dec")
-    if decision_value == "WARN" and expect_approval is not False and not human_approved:
+    if decision_value == "WARN" and not human_approved and not warn_acknowledged:
         raise ProofTokenError(
-            "WARN decision executed without a human approval signed by an approver key"
+            "WARN decision executed without a human approval signed by an "
+            "approver key, and without the operator's wua acknowledgment"
         )
 
     return VerifiedChain(
